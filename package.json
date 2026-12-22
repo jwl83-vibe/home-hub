@@ -1,0 +1,21 @@
+{
+  "name": "home-hub",
+  "private": true,
+  "description": "The Home hub card's source, build and checks. Not needed to use the card.",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "prepare": "git config core.hooksPath .githooks || true",
+    "build": "node scripts/build.mjs",
+    "lint": "eslint --max-warnings 0 .",
+    "test": "npm run --silent build && node tests/run.mjs",
+    "check-config": "bash tests/check-config.sh",
+    "screenshots": "npm run --silent build && node tests/screenshots.mjs"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "esbuild": "^0.28.2",
+    "eslint": "^10.17.0",
+    "globals": "^17.15.1"
+  }
+}

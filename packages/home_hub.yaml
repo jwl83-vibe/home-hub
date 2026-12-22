@@ -1,0 +1,11 @@
+# Home hub: adds the dashboard to the sidebar, at /home-hub. Needed whichever tabs you use.
+
+lovelace:
+  dashboards:
+    home-hub:
+      mode: yaml
+      filename: dashboards/home_hub.yaml
+      title: Home hub
+      icon: mdi:home
+      show_in_sidebar: true
+      require_admin: false

@@ -1,0 +1,5 @@
+.DS_Store
+*.bak
+secrets.yaml
+.storage/
+node_modules/

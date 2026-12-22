@@ -1,0 +1,5 @@
+#!/bin/sh
+# Before each commit: checks the code for mistakes, then rebuilds dist/ and includes it.
+# Takes about a second. Skip once with: git commit --no-verify
+[ -d node_modules ] || { echo "Checks and build skipped: run npm install first"; exit 0; }
+npm run --silent lint && npm run --silent build && git add dist

@@ -1,0 +1,94 @@
+# Home hub: Washing tab. Setup: docs/washing.md
+#
+# sensor.home_hub_washing: the machine's state as display text. Running is active (blue);
+#   Finished is minor (amber) for 6 hours after the cycle ends.
+# sensor.home_hub_washing_started / _finished: when the current or last cycle began and ended
+
+template:
+  - triggers:
+      - trigger: state
+        entity_id:
+          # CHANGE ME (1 of 2): your machine's state, and its time left if it has one
+          - &machine sensor.washing_machine_state
+          - &time_left sensor.washing_machine_time_remaining
+      - trigger: time_pattern # Finished stops being amber after 6 hours; "today" ends at midnight
+        minutes: "/5"
+      - trigger: homeassistant
+        event: start
+      - trigger: event
+        event_type: event_template_reloaded
+    actions:
+      - variables:
+          machine: *machine
+          time_left: *time_left
+          # CHANGE ME (2 of 2): which of your machine's states mean what, in lower case. These
+          # suit WashData and many smart machines. A state that isn't listed is shown as it is.
+          running: [running, run, starting, ending, washing, rinsing, spinning, wash, rinse, spin]
+          paused: [paused, pause, user_paused]
+          waiting: [delay_wait, delayedstart, delayed_start, scheduled]
+          finished: [finished, finish, anti_wrinkle, clean, complete, completed, end]
+          stopped: [interrupted, force_stopped, aborting, cancelled, canceled]
+          idle: ["off", idle, inactive, ready, "none", standby, stop]
+          # A button to press once it's emptied (WashData's Mark unloaded), or "" for none
+          unload_button: ""
+      - variables:
+          s: "{{ states(machine) | lower }}"
+          before: >-
+            {{ trigger.from_state.state | lower if trigger.platform == 'state' and trigger.entity_id == machine
+               and trigger.from_state is not none and trigger.to_state is not none else 'unknown' }}
+          under_way: "{{ running + paused }}"
+      - variables:
+          known: "{{ before not in ['unknown', 'unavailable'] }}"
+          started_at: >-
+            {% set old = states('sensor.home_hub_washing_started') | as_datetime(none) %}
+            {{ now().isoformat() if known and s in running and before not in under_way
+               else old.isoformat() if old else none }}
+          finished_at: >-
+            {% set old = states('sensor.home_hub_washing_finished') | as_datetime(none) %}
+            {{ now().isoformat() if known and s in finished and before not in finished
+               else old.isoformat() if old else none }}
+          # Time left as minutes: from a number (minutes, seconds or hours) or an end time
+          minutes: >-
+            {% set r = states(time_left) %}
+            {% set unit = state_attr(time_left, 'unit_of_measurement') %}
+            {% set end = none if is_number(r) else r | as_datetime(none) %}
+            {{ (r | float * {'s': 1 / 60, 'h': 60}.get(unit, 1)) | round(0) | int if is_number(r)
+               else [((end - now()).total_seconds() / 60) | round(0) | int, 0] | max if end else none }}
+      - variables:
+          text: >-
+            {{ 'Running' ~ (' · ' ~ minutes ~ ' min left' if minutes is number else '') if s in running
+               else 'Paused' if s in paused else 'Waiting to start' if s in waiting
+               else 'Finished' if s in finished else 'Stopped' if s in stopped else 'Off' if s in idle
+               else 'Unavailable' if s in ['unknown', 'unavailable'] else s | replace('_', ' ') | capitalize }}
+          active: "{{ s in running + paused + waiting }}"
+          recent: >-
+            {% set f = finished_at | string | as_datetime(none) %}
+            {{ s in finished and f is not none and (now() - f).total_seconds() < 6 * 3600 }}
+    sensor:
+      - name: "Home hub washing"
+        unique_id: home_hub_washing
+        icon: mdi:washing-machine
+        state: "{{ text }}"
+        attributes:
+          active: "{{ active }}"
+          minutes_left: "{{ minutes if active else none }}"
+          severity: "{{ 'active' if active else 'minor' if recent else 'none' }}"
+          # The Home tile's line: the state, then today's latest start or finish if it isn't running
+          # ("Off · Finished 19:35"; just "Finished 19:35" when the word would repeat)
+          status: >-
+            {% set st = started_at | string | as_datetime(none) %}
+            {% set fi = finished_at | string | as_datetime(none) %}
+            {% set last = ['Finished', fi] if fi and (not st or fi >= st) else ['Started', st] %}
+            {% if active or not last[1] or as_local(last[1]).date() != now().date() %}{{ text }}
+            {% else %}{{ '' if text == last[0] else text ~ ' · ' }}{{ last[0] }} {{ as_local(last[1]).strftime('%H:%M') }}{% endif %}
+          unload: "{{ recent and unload_button != '' and has_value(unload_button) }}"
+      - name: "Home hub washing started"
+        unique_id: home_hub_washing_started
+        device_class: timestamp
+        icon: mdi:play-circle-outline
+        state: "{{ started_at }}"
+      - name: "Home hub washing finished"
+        unique_id: home_hub_washing_finished
+        device_class: timestamp
+        icon: mdi:check-circle-outline
+        state: "{{ finished_at }}"

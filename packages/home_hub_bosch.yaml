@@ -1,0 +1,100 @@
+# Home hub: optional extras on the Heating tab for Bosch EasyControl (the ha_bosch integration): the
+# boiler row, fault warnings, and temporary changes to the schedule. Setup: docs/heating.md
+
+template:
+  # Boiler (EasyControl), for the Heating screen and Home tile. State is the activity
+  # from the demand type: Heating, Hot water or Idle. A fault or refill is major, a
+  # service request minor. Trigger-based so the attributes can share variables.
+  - triggers:
+      - trigger: state
+        entity_id:
+          - sensor.boiler_demand_type
+          - binary_sensor.boiler_flame
+          - sensor.energy_performance_gas_total_today
+          - sensor.boiler_blocking_fault_code
+          - sensor.boiler_locking_fault_code
+          - sensor.boiler_maintenance_request
+          - binary_sensor.boiler_refill_needed
+          # CHANGE ME (1 of 2): the zone whose temperature shows on the Home tile
+          - &main_zone climate.heating_zone_living_room
+      - trigger: homeassistant
+        event: start
+      - trigger: event
+        event_type: event_template_reloaded
+    actions:
+      - variables:
+          main_zone: *main_zone
+          boiler: >
+            {% set ok = ['false', 'unknown', 'unavailable', '', 'none'] %}
+            {% set demand = states('sensor.boiler_demand_type') %}
+            {% set activity = 'Heating' if demand == 'ch' else 'Hot water' if demand == 'dhw' else 'Idle' %}
+            {% set problem = 'Boiler fault' if states('sensor.boiler_blocking_fault_code') | lower not in ok
+                 or states('sensor.boiler_locking_fault_code') | lower not in ok
+               else 'Refill needed' if is_state('binary_sensor.boiler_refill_needed', 'on')
+               else 'Service due' if states('sensor.boiler_maintenance_request') | lower not in ok
+               else '' %}
+            {% set t = state_attr(main_zone, 'current_temperature') %}
+            {{ {'activity': activity,
+                'firing': is_state('binary_sensor.boiler_flame', 'on'),
+                'gas': states('sensor.energy_performance_gas_total_today') | float(none),
+                'problem': problem,
+                'severity': 'none' if not problem else 'minor' if problem == 'Service due' else 'major',
+                'status': problem if problem else (t ~ '° · ' if t is not none else '') ~ 'Boiler ' ~ activity | lower} }}
+    sensor:
+      - name: "Home hub boiler"
+        unique_id: home_hub_boiler
+        icon: mdi:fire
+        state: "{{ boiler.activity }}"
+        attributes:
+          firing: "{{ boiler.firing }}"
+          gas_today_kwh: "{{ boiler.gas }}"
+          problem: "{{ boiler.problem }}"
+          severity: "{{ boiler.severity }}"
+          # One line for the Home tile, e.g. "23.8° · Boiler heating" or "Refill needed"
+          status: "{{ boiler.status }}"
+
+  # Heating schedules: what each zone's programme asks for now, and when it next changes
+  # (Bosch doesn't say whether a target is a temporary change, so the Heating screen
+  # compares). zones = {climate entity: {target, until}}. target is none for the 3 minutes
+  # after a change, while the zones catch up (they're polled once a minute).
+  - triggers:
+      - trigger: time_pattern
+        minutes: "*"
+      - trigger: state
+        entity_id: &heating_programmes
+          # CHANGE ME (2 of 2): one per zone
+          - sensor.heating_zone_living_room_assigned_program
+          # - sensor.heating_zone_bedroom_assigned_program
+      - trigger: homeassistant
+        event: start
+      - trigger: event
+        event_type: event_template_reloaded
+    actions:
+      - variables:
+          programmes: *heating_programmes
+          zones: >
+            {% set days = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'] %}
+            {% set today = now().weekday() %}
+            {% set time = now().strftime('%H:%M') %}
+            {% set settled = (now() - timedelta(minutes=3)).strftime('%H:%M') %}
+            {% set out = namespace(zones={}) %}
+            {% for p in programmes %}
+              {% set week = state_attr(p, 'schedule') or {} %}
+              {% set points = week.get(days[today]) or [] %}
+              {% set past = points | selectattr('time', 'le', time) | list %}
+              {% set next = points | selectattr('time', 'gt', time) | list or week.get(days[(today + 1) % 7]) or [] %}
+              {% set current = past or week.get(days[(today - 1) % 7]) or [] %}
+              {% if current and next %}
+                {% set changing = past and time >= '00:03' and past[-1].time > settled %}
+                {% set out.zones = dict(out.zones, **{p | replace('sensor.', 'climate.') | replace('_assigned_program', ''):
+                     {'target': none if changing else current[-1].temperature, 'until': next[0].time}}) %}
+              {% endif %}
+            {% endfor %}
+            {{ out.zones }}
+    sensor:
+      - name: "Home hub heating schedule"
+        unique_id: home_hub_heating_schedule
+        icon: mdi:calendar-clock
+        state: "{{ zones | count }}" # how many zones have a programme
+        attributes:
+          zones: "{{ zones }}"

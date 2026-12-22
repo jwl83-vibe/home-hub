@@ -1,0 +1,135 @@
+# Home hub: trains on the Travel tab. Setup: docs/travel.md
+#
+# Trains: the single place for the delay rules, the same for every station. Refreshes
+# on every poll of the National Rail sensors (every 5 min), one per station. Each
+# station's next 10 departures (5 show, the rest scroll) get display-ready fields; kind is
+# on_time, late (5-9 minutes), very_late (long) or cancelled, plus reason (delay or cancellation), operator, origin and
+# coaches; each station also gets its National Rail messages (HTML stripped).
+# Delays under 5 minutes count as on time (shown green with the expected time); "late" means
+# 5+ minutes, "long" 10+ minutes or "Delayed" with no estimate, "severe" 30+ minutes.
+# "Delayed" from an operator in brief_delayed (London Underground) counts as 5 minutes late.
+# Summary from shares of all the departures listed (up to 10), so it works the same with
+# few trains left late in the evening (first match wins):
+#   Major disruption (major)    50%+ cancelled or severe, together
+#   Cancellations (major)       25%+ cancelled
+#   Major delays (major)        25%+ long
+#   Delays (major)              50%+ late or cancelled
+#   Some cancellations (minor)  any cancelled
+#   Minor delays (minor)        any long, or 25%+ late
+#   No significant problems     (none)
+# With no departures listed: "No trains running" (major) from 06:00 to 23:00, or
+# "No trains until morning" (unknown: grey, no tint) overnight; if the station's sensor
+# is unavailable, "No train information" (unknown).
+
+template:
+  - triggers:
+      - trigger: state
+        entity_id: &train_stations
+          # CHANGE ME: your National Rail sensors, one per station. The first is the default:
+          # it sets the tile and tab status, and shows first
+          - sensor.train_schedule_pad
+          # - sensor.train_schedule_rdg
+      - trigger: homeassistant
+        event: start
+      - trigger: event
+        event_type: event_template_reloaded
+    actions:
+      - variables:
+          stations: *train_stations
+          shown: 10
+          # Operators whose "Delayed" with no time is usually short (London Underground trains, at
+          # stations shared with National Rail): counted as 5 minutes late, so amber but not long
+          brief_delayed: [LT]
+          all_trains: >
+            {% set out = namespace(list=[]) %}
+            {% for station in stations %}
+            {% set ns = namespace(rows=[], late=0, cancelled=0, long=0, severe=0) %}
+            {% for x in (state_attr(station, 'trains') or [])[:shown] %}
+              {% set std = x.std | default('') %}
+              {% set etd = x.etd | default('') %}
+              {% set kind = 'late' %}
+              {% set status = etd %}
+              {% set d = none %}
+              {% if etd == 'On time' %}
+                {% set kind = 'on_time' %}
+              {% elif etd == 'Cancelled' %}
+                {% set kind = 'cancelled' %}
+              {% elif etd == 'Delayed' and x.get('operatorCode') in brief_delayed %}
+                {% set d = 5 %}
+              {% elif etd is match('^\d{1,2}:\d{2}$') and std is match('^\d{1,2}:\d{2}$') %}
+                {% set e = etd.split(':') %}{% set s = std.split(':') %}
+                {% set d = ((e[0]|int) * 60 + (e[1]|int)) - ((s[0]|int) * 60 + (s[1]|int)) %}
+                {% if d < -720 %}{% set d = d + 1440 %}{% endif %}
+                {# Under 5 minutes late counts as on time (green, not a delay) but shows its expected time #}
+                {% if d < 5 %}{% set kind = 'on_time' %}{% if d <= 0 %}{% set status = 'On time' %}{% endif %}{% endif %}
+              {% endif %}
+              {% if kind == 'late' and (d is none or d >= 10) %}{% set ns.long = ns.long + 1 %}{% endif %}
+              {% if kind == 'late' and d is not none and d >= 30 %}{% set ns.severe = ns.severe + 1 %}{% endif %}
+              {% if kind == 'late' %}{% set ns.late = ns.late + 1 %}{% endif %}
+              {# For the row colour: 5-9 minutes late stays "late" (amber); long is "very_late" (red) #}
+              {% if kind == 'late' and (d is none or d >= 10) %}{% set kind = 'very_late' %}{% endif %}
+              {% if kind == 'cancelled' %}{% set ns.cancelled = ns.cancelled + 1 %}{% endif %}
+              {% set ns.rows = ns.rows + [{
+                'time': std,
+                'destination': (x.get('destination') or [{}])[0].locationName | default(''),
+                'platform': x.get('platform') or '',
+                'status': status,
+                'kind': kind,
+                'reason': x.get('cancelReason') or x.get('delayReason') or '',
+                'operator': x.get('operator') or '',
+                'origin': (x.get('origin') or [{}])[0].locationName | default(''),
+                'coaches': (x.formation.coaches | count) if x.formation is mapping and x.formation.get('coaches') else 0}] %}
+            {% endfor %}
+            {% set night = now().hour >= 23 or now().hour < 6 %}
+            {% set n = ns.rows | count %}
+            {# x * 100 >= p * n: x is at least p% of the n departures listed #}
+            {% set c, lo, la, sv = ns.cancelled, ns.long, ns.late, ns.severe %}
+            {% set summary, severity =
+                 ('No train information', 'unknown') if not has_value(station)
+               else ('No trains until morning', 'unknown') if not ns.rows and night
+               else ('No trains running', 'major') if not ns.rows
+               else ('Major disruption', 'major') if (c + sv) * 100 >= 50 * n
+               else ('Cancellations', 'major') if c * 100 >= 25 * n
+               else ('Major delays', 'major') if lo * 100 >= 25 * n
+               else ('Delays', 'major') if (la + c) * 100 >= 50 * n
+               else ('Some cancellations', 'minor') if c > 0
+               else ('Minor delays', 'minor') if lo > 0 or la * 100 >= 25 * n
+               else ('No significant problems', 'none') %}
+            {% set ms = namespace(list=[]) %}
+            {% for m in state_attr(station, 'nrcc_messages') or [] %}
+              {% set text = (m.get('Value') or m.get('value') or '') if m is mapping else m | string %}
+              {% set text = text | regex_replace('<[^>]*>', ' ') | replace('&amp;', '&') | replace('&nbsp;', ' ')
+                   | replace('&quot;', '"') | replace('&#39;', "'") | regex_replace('\\s+', ' ') | trim %}
+              {% if text %}{% set ms.list = ms.list + [text] %}{% endif %}
+            {% endfor %}
+            {% set out.list = out.list + [{'station': state_attr(station, 'station_name') or station,
+                 'departures': ns.rows, 'severity': severity, 'summary': summary, 'messages': ms.list}] %}
+            {% endfor %}
+            {{ out.list }}
+          trains: "{{ all_trains[0] }}"
+    binary_sensor:
+      - name: "Home hub trains delayed"
+        unique_id: home_hub_trains_delayed
+        device_class: problem
+        state: "{{ trains.severity in ['minor', 'major'] }}"
+        attributes:
+          severity: "{{ trains.severity }}"
+          summary: "{{ trains.summary }}"
+          # One short line for the Home tile
+          # (shortened where the tile can't fit the summary)
+          status: >-
+            {{ 'On time' if trains.severity == 'none'
+               else 'None until morning' if trains.summary == 'No trains until morning'
+               else trains.summary }}
+          station: "{{ trains.station }}"
+          # Every station, the first one first, for the Travel tab's station switch
+          stations: "{{ all_trains }}"
+
+# The departures are large and change every few minutes, and only their live state is used, so
+# keep them out of the history database
+recorder:
+  exclude:
+    entity_globs:
+      - sensor.train_schedule_*
+    entities:
+      - binary_sensor.home_hub_trains_delayed

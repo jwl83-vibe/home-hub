@@ -1,0 +1,41 @@
+# Home hub: Tube status on the Travel tab. Setup: docs/travel.md
+#
+# sensor.home_hub_tube: how many lines aren't running normally ("Good Service", or "Service
+# Closed" overnight). `lines` lists {line, status, detail} for the Travel screen; detail is TfL's
+# description: each status's text once (a line with two statuses repeats it, joined by "***"),
+# without its "<Line> Line:" prefix. Every line chosen in the London Underground integration is
+# included, so there is nothing to change here.
+
+template:
+  - sensor:
+      - name: "Home hub tube"
+        unique_id: home_hub_tube
+        icon: mdi:subway-variant
+        state: >-
+          {{ states.sensor | selectattr('entity_id', 'in', integration_entities('london_underground'))
+             | rejectattr('state', 'in', ['Good Service', 'Service Closed', 'No Issues', 'unavailable', 'unknown']) | list | count }}
+        attributes:
+          lines: >-
+            {% set ns = namespace(lines=[]) %}
+            {% for s in states.sensor | selectattr('entity_id', 'in', integration_entities('london_underground'))
+                 if has_value(s.entity_id) and s.state not in ['Good Service', 'Service Closed', 'No Issues'] %}
+              {% set parts = (s.attributes.Description or '').split('***')
+                   | map('trim') | map('regex_replace', '^[^:]{1,40}[Ll]ine:\\s*', '') | reject('eq', '') | unique | list %}
+              {% set detail = parts | join(' ') | regex_replace('\\s+', ' ') %}
+              {% set ns.lines = ns.lines + [{'line': s.name | replace('London Underground ', '') | replace(' line', ''),
+                                             'status': s.state, 'detail': detail[:1] | upper ~ detail[1:]}] %}
+            {% endfor %}
+            {{ ns.lines }}
+          # False when the integration isn't set up, or any line has no status
+          available: >-
+            {% set lines = states.sensor | selectattr('entity_id', 'in', integration_entities('london_underground')) | list %}
+            {{ lines | count > 0 and lines | selectattr('state', 'in', ['unavailable', 'unknown']) | list | count == 0 }}
+          # For the tab and tile, when Travel shows the Tube only
+          severity: >-
+            {% set n = states.sensor | selectattr('entity_id', 'in', integration_entities('london_underground'))
+                 | rejectattr('state', 'in', ['Good Service', 'Service Closed', 'No Issues', 'unavailable', 'unknown']) | list | count %}
+            {{ 'minor' if n else 'none' }}
+          status: >-
+            {% set n = states.sensor | selectattr('entity_id', 'in', integration_entities('london_underground'))
+                 | rejectattr('state', 'in', ['Good Service', 'Service Closed', 'No Issues', 'unavailable', 'unknown']) | list | count %}
+            {{ 'Unavailable' if not integration_entities('london_underground') else 'Good service' if n == 0 else n ~ ' line' ~ ('s' if n > 1 else '') ~ ' affected' }}

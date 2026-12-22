@@ -1,0 +1,173 @@
+# Home hub dashboard, served at /home-hub/<screen>. Copy to <config>/dashboards/home_hub.yaml.
+#
+# To add or remove a tab, change two things: its line in the list below, and its view further
+# down. Tabs that are commented out are ready to use: remove the "# " in both places.
+# Look for CHANGE ME for the names to replace with your own.
+# After editing, reload the page in your browser; no restart is needed.
+
+# ---------- The tabs ----------
+# One line per tab, in order. This makes both the tab bar and the tiles on the Home screen.
+#   alert:        tints the tab and tile (blue, amber or red) and gives the tile its status line
+#   status:       a different entity for the status line
+#   temperature:  a weather entity whose temperature starts the status line
+#   climate:      a thermostat: the status line is its temperature and what it's doing
+#   count_on:     a list of lights: the status line says how many are on
+#   prefix, text: words before the status, or instead of it
+#   local: music  the status comes from the radio in this browser
+#   icon:         home, rain, train, doorbell, flame, bulb, bolt, washer, music, clock, sun, person...
+#                 (all of them: docs/sensors.md)
+#   fixed: true   always shown on the left; the other tabs scroll sideways
+home_hub_tabs: &tabs
+  - { screen: home, name: Home, icon: home, fixed: true }
+  # CHANGE ME (temperature): your main weather entity (Met.no: weather.forecast_<your home's name>)
+  - { screen: weather, name: Weather, icon: rain, alert: binary_sensor.home_hub_rain_today, temperature: weather.forecast_home }
+  # Tube only? Use  alert: sensor.home_hub_tube
+  - { screen: travel, name: Travel, icon: train, alert: binary_sensor.home_hub_trains_delayed }
+  - { screen: music, name: Music, icon: music, local: music }
+  # - screen: lights
+  #   name: Lights
+  #   icon: bulb
+  #   count_on: &lights
+  #     # CHANGE ME: your lights. name is optional
+  #     - { entity: light.living_room }
+  #     - { entity: light.kitchen, name: Kitchen }
+  # CHANGE ME (climate): your main thermostat
+  # - { screen: heating, name: Heating, icon: flame, climate: climate.living_room }
+  # CHANGE ME (status): a sensor of today's use. Only have a running meter? Use  text: Usage
+  # - { screen: energy, name: Energy, icon: bolt, status: sensor.electricity_today }
+  # - { screen: entrance, name: Entrance, icon: doorbell, alert: sensor.home_hub_entrance }
+  # - { screen: washing, name: Washing, icon: washer, alert: sensor.home_hub_washing }
+
+# ---------- The views ----------
+# One per tab. Keep `path` and `screen` the same as the tab's `screen` above.
+title: Home hub
+views:
+  - path: home
+    title: Home
+    type: panel
+    cards:
+      - type: custom:home-hub-card
+        screen: home
+        tabs: *tabs
+
+  # Weather: docs/weather.md
+  - path: weather
+    title: Weather
+    type: panel
+    cards:
+      - type: custom:home-hub-card
+        screen: weather
+        tabs: *tabs
+        # CHANGE ME: your places. The first shows on opening; with more than one, a button steps
+        # through them. Position and time zone default to home's. List the same weather entities
+        # in packages/home_hub_weather.yaml.
+        locations:
+          - { name: Home, weather: weather.forecast_home }
+          # - { name: Edinburgh, weather: weather.edinburgh, latitude: 55.95, longitude: -3.19 }
+          # - { name: New York, weather: weather.new_york, latitude: 40.71, longitude: -74.01, time_zone: America/New_York }
+        rain: binary_sensor.home_hub_rain_today
+        outdoor: sensor.home_hub_outdoor_temperature # the trend line behind the temperature
+        trend_hours: 12
+
+  # Travel: docs/travel.md. Only want trains, or only the Tube? Delete the other line.
+  - path: travel
+    title: Travel
+    type: panel
+    cards:
+      - type: custom:home-hub-card
+        screen: travel
+        tabs: *tabs
+        trains: binary_sensor.home_hub_trains_delayed
+        tube: sensor.home_hub_tube
+
+  # Music: internet radio, played in this browser. Needs the Radio Browser integration.
+  - path: music
+    title: Music
+    type: panel
+    cards:
+      - type: custom:home-hub-card
+        screen: music
+        tabs: *tabs
+        source: media-source://radio_browser
+
+  # Lights: uses the list of lights in the tab list above
+  # - path: lights
+  #   title: Lights
+  #   type: panel
+  #   cards:
+  #     - type: custom:home-hub-card
+  #       screen: lights
+  #       tabs: *tabs
+  #       lights: *lights
+
+  # Heating: docs/heating.md
+  # - path: heating
+  #   title: Heating
+  #   type: panel
+  #   cards:
+  #     - type: custom:home-hub-card
+  #       screen: heating
+  #       tabs: *tabs
+  #       # CHANGE ME: your thermostats, the main one first. history (optional) is a temperature
+  #       # sensor for the same room, for the trend line
+  #       main: { entity: climate.living_room, name: Living room, history: sensor.living_room_temperature }
+  #       zones:
+  #         - { entity: climate.bedroom, name: Bedroom, history: sensor.bedroom_temperature }
+  #       trend_hours: 12
+  #       # slow: true # for thermostats that take many seconds to answer
+  #       # Bosch EasyControl only, with packages/home_hub_bosch.yaml:
+  #       # boiler: sensor.home_hub_boiler
+  #       # schedule: sensor.home_hub_heating_schedule
+
+  # Energy: docs/energy.md
+  # - path: energy
+  #   title: Energy
+  #   type: panel
+  #   cards:
+  #     - type: custom:home-hub-card
+  #       screen: energy
+  #       tabs: *tabs
+  #       # CHANGE ME: today: a sensor that restarts each day; or meter: one that only goes up
+  #       fuels:
+  #         - { name: Electricity, icon: bolt, today: sensor.electricity_today }
+  #         - { name: Gas, icon: flame, meter: sensor.gas_meter }
+
+  # Entrance: docs/entrance.md
+  # - path: entrance
+  #   title: Entrance
+  #   type: panel
+  #   cards:
+  #     - type: custom:home-hub-card
+  #       screen: entrance
+  #       tabs: *tabs
+  #       camera: camera.front_door # CHANGE ME
+  #       last_ring: sensor.home_hub_last_ring
+  #       last_presence: sensor.home_hub_last_presence
+  #       status: sensor.home_hub_entrance
+  #       ring_seconds: 60
+  #       # Reolink doorbells only: play recordings (docs/entrance.md says how to find this)
+  #       # recordings: "media-source://reolink/RES|<config entry>|0|sub"
+
+  # Washing: docs/washing.md
+  # - path: washing
+  #   title: Washing
+  #   type: panel
+  #   cards:
+  #     - type: custom:home-hub-card
+  #       screen: washing
+  #       tabs: *tabs
+  #       status: sensor.home_hub_washing
+  #       started: sensor.home_hub_washing_started
+  #       finished: sensor.home_hub_washing_finished
+  #       # Optional, if your machine has them:
+  #       # programme: sensor.washing_machine_program
+  #       # progress: sensor.washing_machine_progress # a percentage
+  #       # unload: button.washing_machine_mark_unloaded
+
+  # Clock: a large, dim clock without tabs, for a wall screen at night. Open /home-hub/clock
+  # - path: clock
+  #   title: Clock
+  #   type: panel
+  #   cards:
+  #     - type: custom:home-hub-card
+  #       screen: clock

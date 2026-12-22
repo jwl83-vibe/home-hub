@@ -1,0 +1,111 @@
+# Home hub: Weather tab. Setup: docs/weather.md
+#
+# binary_sensor.home_hub_rain_today: rain (or snow) for the rest of today: the single place for
+# the rules, the same for every place in the list. The first place sets the sensor's own state
+# (Home tile, Weather tab); `locations` has them all for the Weather screen. "Today" is the
+# place's own day.
+# sensor.home_hub_outdoor_temperature: the first place's temperature, for the trend line.
+
+template:
+  - triggers:
+      - trigger: time_pattern
+        minutes: "/15"
+      # The current conditions count too (raining now), so refresh when they change
+      - trigger: state
+        entity_id: &weather_locations
+          # CHANGE ME: your weather entities, the main one first (the same places as `locations`
+          # in dashboards/home_hub.yaml). Met.no names its entity after your home:
+          # weather.forecast_<name>
+          - weather.forecast_home
+          # - weather.edinburgh
+      - trigger: homeassistant
+        event: start
+      - trigger: time
+        at: "00:00:30"
+      - trigger: event
+        event_type: event_template_reloaded
+    actions:
+      - action: weather.get_forecasts
+        target:
+          entity_id: *weather_locations
+        data:
+          type: hourly
+        response_variable: forecasts
+        continue_on_error: true
+      - variables:
+          entities: *weather_locations
+          # Only for places outside your own time zone, e.g. { weather.new_york: "-05:00" }
+          utc_offset: {}
+          locations: >
+            {% set wet_now = ['rainy', 'pouring', 'lightning-rainy', 'snowy-rainy', 'snowy'] %}
+            {% set out = namespace(list=[]) %}
+            {% for e in entities %}
+            {% set fc = (forecasts | default({})).get(e, {}).get('forecast', []) %}
+            {% set tz = (('2026-01-01T00:00:00' ~ utc_offset[e]) | as_datetime).tzinfo if e in utc_offset else now().tzinfo %}
+            {% set today = now().astimezone(tz).date() %}
+            {% set ns = namespace(mm=0, rainy=false, first=none, peak=0, snow=false) %}
+            {# Raining now: first is "now". The current conditions give no amount, so rainy
+               counts as at least Light rain and pouring as Heavy rain #}
+            {% set current = states(e) %}
+            {% if current in wet_now %}
+              {% set ns.rainy = true %}{% set ns.first = 'now' %}{% set ns.snow = current == 'snowy' %}
+              {% set ns.peak = 4 if current == 'pouring' else 0 if current == 'snowy' else 0.5 %}
+            {% endif %}
+            {% for h in fc if (h.datetime | as_datetime).astimezone(tz).date() == today %}
+              {% set mm = h.precipitation | float(0) %}
+              {% set wet = h.condition in wet_now %}
+              {% set ns.mm = ns.mm + mm %}
+              {% if mm > ns.peak %}{% set ns.peak = mm %}{% endif %}
+              {% if wet %}{% set ns.rainy = true %}{% endif %}
+              {% if (wet or mm > 0) and ns.first is none %}
+                {% set ns.first = (h.datetime | as_datetime).astimezone(tz).strftime('%H:%M') %}
+                {% set ns.snow = h.condition == 'snowy' %}{# named after how it starts #}
+              {% endif %}
+            {% endfor %}
+            {% set on = ns.mm >= 0.5 or ns.rainy %}
+            {% set intensity = none if not on
+               else ('Light snow' if ns.peak < 0.5 else 'Snow' if ns.peak < 2.5 else 'Heavy snow') if ns.snow
+               else 'Drizzle' if ns.peak < 0.5
+               else 'Light rain' if ns.peak < 2.5
+               else 'Rain' if ns.peak < 4
+               else 'Heavy rain' %}
+            {% set severity = 'none' if not on
+               else 'minor' if intensity in ['Drizzle', 'Light rain', 'Light snow']
+               else 'major' %}
+            {% set status = 'No forecast' if not on and not fc
+                 else 'Dry today' if not on
+               else intensity ~ (' ' ~ ns.first if ns.first else ' today') %}{# "Light rain now" / "Light rain 15:00" #}
+            {% set out.list = out.list + [{'entity': e, 'available': fc | count > 0, 'on': on, 'mm': ns.mm | round(1), 'first': ns.first,
+                 'peak': ns.peak | round(1), 'intensity': intensity, 'severity': severity, 'status': status}] %}
+            {% endfor %}
+            {{ out.list }}
+          rain: "{{ locations[0] }}"
+    binary_sensor:
+      - name: "Home hub rain today"
+        unique_id: home_hub_rain_today
+        icon: mdi:weather-rainy
+        state: "{{ rain.on }}"
+        attributes:
+          rain_mm: "{{ rain.mm }}"
+          first_rain: "{{ rain.first }}"
+          peak_mm_per_hour: "{{ rain.peak }}"
+          # Drizzle < 0.5 mm/h <= Light rain < 2.5 <= Rain < 4 <= Heavy rain (wettest hour);
+          # Light snow < 0.5 <= Snow < 2.5 <= Heavy snow
+          intensity: "{{ rain.intensity }}"
+          # Banner and tab colour: none, minor (Drizzle, Light rain or Light snow) or major (heavier)
+          severity: "{{ rain.severity }}"
+          # One line for the Home tile, e.g. "Dry today" or "Light rain 15:00"
+          # (the Weather banner adds "from" and the total)
+          status: "{{ rain.status }}"
+          # Every location, the first one first, for the Weather screen
+          locations: "{{ locations }}"
+    sensor:
+      # The first place's temperature kept as a measurement, so it has long-term statistics
+      # for the trend line behind the current conditions (weather entities keep none)
+      - name: "Home hub outdoor temperature"
+        unique_id: home_hub_outdoor_temperature
+        unit_of_measurement: "°C"
+        device_class: temperature
+        state_class: measurement
+        availability: "{{ state_attr(entities[0], 'temperature') is number }}"
+        state: "{{ state_attr(entities[0], 'temperature') }}"

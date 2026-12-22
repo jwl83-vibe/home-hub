@@ -1,0 +1,75 @@
+# Home hub: Entrance tab. Setup: docs/entrance.md
+#
+# sensor.home_hub_last_ring: when the doorbell last rang
+# sensor.home_hub_last_presence: when someone was last seen at the door (or rang)
+# sensor.home_hub_entrance: "Rang at 14:28" if it rang today, otherwise "Quiet"; `ringing` is true
+#   for a minute after a ring (keep ring_seconds in the dashboard at 60)
+#
+# A doorbell can be a binary sensor (on when pressed) or an event entity: both work.
+
+template:
+  - triggers:
+      - trigger: state
+        entity_id:
+          # CHANGE ME: your doorbell button
+          - binary_sensor.front_door_visitor
+        not_from: unavailable
+    conditions: &happened
+      # A binary sensor turning on, or an event entity's new event (not a restart or a changed attribute)
+      - condition: template
+        value_template: >
+          {{ trigger.from_state is not none and trigger.to_state is not none
+             and trigger.from_state.state != trigger.to_state.state
+             and (trigger.to_state.state == 'on' if trigger.to_state.domain == 'binary_sensor'
+                  else trigger.to_state.state not in ['unknown', 'unavailable']) }}
+    sensor:
+      - name: "Home hub last ring"
+        unique_id: home_hub_last_ring
+        device_class: timestamp
+        icon: mdi:doorbell
+        state: "{{ now().isoformat() }}"
+
+  - triggers:
+      - trigger: state
+        entity_id:
+          # CHANGE ME: person or motion detection, and the doorbell button again
+          - binary_sensor.front_door_person
+          - binary_sensor.front_door_visitor
+        not_from: unavailable
+    conditions: *happened
+    sensor:
+      - name: "Home hub last presence"
+        unique_id: home_hub_last_presence
+        device_class: timestamp
+        icon: mdi:account-clock
+        state: "{{ now().isoformat() }}"
+
+  - triggers:
+      - trigger: state
+        entity_id: sensor.home_hub_last_ring
+        to: ~
+      - trigger: state
+        entity_id: sensor.home_hub_last_ring
+        to: ~
+        for: "00:01:00"
+      - trigger: time
+        at: "00:00:00"
+      - trigger: homeassistant
+        event: start
+      - trigger: event
+        event_type: event_template_reloaded
+    actions:
+      - variables:
+          entrance: >
+            {% set t = states('sensor.home_hub_last_ring') | as_datetime(none) %}
+            {% set d = t | as_local if t else none %}
+            {{ {'status': 'Rang at ' ~ d.strftime('%H:%M') if d and d.date() == now().date() else 'Quiet',
+                'ringing': d is not none and (now() - d).total_seconds() < 59} }}
+    sensor:
+      - name: "Home hub entrance"
+        unique_id: home_hub_entrance
+        icon: mdi:doorbell
+        state: "{{ entrance.status }}"
+        attributes:
+          ringing: "{{ entrance.ringing }}"
+          severity: "{{ 'active' if entrance.ringing else 'none' }}"
